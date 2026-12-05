@@ -34,7 +34,7 @@ body{font-family:system-ui,sans-serif;background:#111;color:#fff;display:flex;fl
 </head>
 <body>
 <h2>🔊 WALKIE TALKIE</h2>
-<div id="status" aria-live="polite" aria-atomic="true">Shuru karne ke liye TAP karo</div>
+<div id="status" aria-live="polite" aria-atomic="true">Tap to start</div>
 <div id="roomBox"></div>
 <canvas id="visualizer" width="320" height="60"></canvas>
 <button id="joinBtn">TAP TO JOIN ROOM</button>
@@ -45,10 +45,10 @@ body{font-family:system-ui,sans-serif;background:#111;color:#fff;display:flex;fl
 </div>
 <div id="hint" class="hint"></div>
 <button id="hdBtn">HD Quality: Off</button>
-<button id="speakerBtn" role="switch" aria-checked="false" aria-label="Speaker switch. Band hai, awaaz kaan ke earpiece se aayegi">Speaker: Off (earpiece)</button>
+<button id="speakerBtn" role="switch" aria-checked="false" aria-label="Speaker switch. Off. Sound plays from the earpiece">Speaker: Off (earpiece)</button>
 <div id="routeInfo" aria-live="polite" aria-atomic="true"></div>
 <div id="deviceList" aria-hidden="true"></div>
-<button class="share" onclick="copyLink()">📋 Link Copy Karo</button>
+<button class="share" onclick="copyLink()">📋 Copy Link</button>
 <audio id="remoteAudio" autoplay playsinline></audio>
 <script>
 let roomId = new URLSearchParams(location.search).get('room');
@@ -70,7 +70,7 @@ async function init(){
     audioCtx=new(window.AudioContext||window.webkitAudioContext)();
     if(audioCtx.state==='suspended')await audioCtx.resume();
     await applyRoute(true); startAsHost(); drawIdle(); hdBtn.style.display='block'; speakerBtn.style.display='block';
-  }catch(e){statusEl.innerText="Mic permission do: "+e.message;}
+  }catch(e){statusEl.innerText="Please allow microphone permission: "+e.message;}
 }
 hdBtn.addEventListener('click', async ()=>{
   isHD=!isHD; hdBtn.textContent=isHD?'HD Quality: On':'HD Quality: Off'; hdBtn.classList.toggle('on',isHD);
@@ -84,15 +84,15 @@ hdBtn.addEventListener('click', async ()=>{
     if(peer){ Object.values(peer.connections).flat().forEach(conn=>{ if(conn.peerConnection){ const sender=conn.peerConnection.getSenders().find(s=>s.track && s.track.kind==='audio'); if(sender) sender.replaceTrack(localStream.getAudioTracks()[0]); } }); }
   }catch(e){ statusEl.innerText="HD Switch Failed: "+e.message; }
 });
-// Earpiece routing (Chrome Android). Web page seedha "earpiece" nahi chun sakta.
-// Jo kaam karta hai: Chrome call ki awaaz usi device par bajata hai jo mic chuna gaya ho.
-// Isliye earpiece mode me mic "earpiece/headset" wala chunte hain, speaker mode me "Speakerphone" wala.
-// Bluetooth ya wired headset mile to wo pehle chunte hain. Remote awaaz sirf <audio> se bajti hai
-// (Web Audio se nahi), taaki wo call jaisi path par rahe. Asli output is page se confirm nahi ho sakta.
+// Earpiece routing (Chrome Android). A web page cannot directly choose "earpiece".
+// What works: Chrome plays call audio on the same device as the selected mic.
+// So in earpiece mode we pick the "earpiece/headset" mic, and in speaker mode the "Speakerphone" mic.
+// A Bluetooth or wired headset is chosen first if found. Remote audio plays only through <audio>
+// (not Web Audio), so it stays on the call-like path. The real output cannot be confirmed from this page.
 async function listDevices(){ try{ const d=await navigator.mediaDevices.enumerateDevices(); return d; }catch(e){ return []; } }
 async function pickMic(){
   const devs=await listDevices(); const ins=devs.filter(d=>d.kind==='audioinput' && d.deviceId!=='default' && d.deviceId!=='communications');
-  deviceList.innerText='Mic list: '+(ins.map(d=>d.label||'?').join(' | ')||'koi nahi mila');
+  deviceList.innerText='Mic list: '+(ins.map(d=>d.label||'?').join(' | ')||'none found');
   const find=re=>ins.find(d=>re.test(d.label||''));
   let pick=null, kind='';
   if(speakerOn){ pick=find(/speaker/i); kind='speaker'; if(!pick){ pick=find(/bluetooth/i)||find(/wired|usb/i); if(pick) kind='headset'; } }
@@ -125,27 +125,27 @@ async function applyRoute(initial){
     }
     if(remoteAudio.srcObject){ try{ await remoteAudio.play(); }catch(e){} }
     if(pick){
-      const name={bluetooth:'Bluetooth headset',wired:'wired headset',earpiece:'earpiece (kaan ka speaker)',speaker:'loudspeaker',headset:'headset'}[pick.kind];
-      msg='Awaaz ke liye '+name+' chuna gaya ('+pick.label+'). Phone ne sach me wahi use kiya ya nahi, ye page confirm nahi kar sakta. Kaan se lagakar test karo.';
+      const name={bluetooth:'Bluetooth headset',wired:'wired headset',earpiece:'earpiece (ear speaker)',speaker:'loudspeaker',headset:'headset'}[pick.kind];
+      msg='Selected '+name+' for sound ('+pick.label+'). This page cannot confirm that the phone really used it. Hold the phone to your ear to test.';
     } else {
-      msg=(speakerOn?'Speaker chuna gaya, par ':'Earpiece chunna chaha, par ')+'is phone ka Chrome device list me '+(speakerOn?'speaker':'earpiece')+' nahi dikha raha. Awaaz kahan se aayegi ye pakka nahi. '+(sink?'Output device set kiya gaya.':'');
+      msg=(speakerOn?'Speaker selected, but ':'Tried to select earpiece, but ')+'this phone\'s Chrome device list does not show a '+(speakerOn?'speaker':'earpiece')+'. It is not certain where the sound will come from. '+(sink?'Output device was set.':'');
     }
-  }catch(e){ msg='Route set nahi ho paya: '+e.message; }
-  routeInfo.innerText=msg; if(!initial) statusEl.innerText=speakerOn?'Speaker On - awaaz loudspeaker se':'Speaker Off - awaaz earpiece se (koshish)';
+  }catch(e){ msg='Could not set audio route: '+e.message; }
+  routeInfo.innerText=msg; if(!initial) statusEl.innerText=speakerOn?'Speaker On - sound from loudspeaker':'Speaker Off - sound from earpiece (trying)';
   routeBusy=false;
 }
 speakerBtn.addEventListener('click', async ()=>{
   speakerOn=!speakerOn; speakerBtn.setAttribute('aria-checked',speakerOn.toString()); speakerBtn.classList.toggle('on',speakerOn);
   speakerBtn.textContent=speakerOn?'Speaker: On (loudspeaker)':'Speaker: Off (earpiece)';
-  speakerBtn.setAttribute('aria-label', speakerOn?'Speaker switch. Chalu hai, awaaz loudspeaker se aayegi':'Speaker switch. Band hai, awaaz kaan ke earpiece se aayegi');
+  speakerBtn.setAttribute('aria-label', speakerOn?'Speaker switch. On. Sound plays from the loudspeaker':'Speaker switch. Off. Sound plays from the earpiece');
   if(navigator.vibrate) navigator.vibrate(speakerOn?[60,40,60]:50);
   await applyRoute(false);
 });
 if(navigator.mediaDevices && navigator.mediaDevices.addEventListener){ navigator.mediaDevices.addEventListener('devicechange', ()=>{ if(localStream && !routeBusy){ currentMicLabel=''; applyRoute(false); } }); }
-function handleConnection(conn){conn.on('open',()=>{talkBtn.disabled=false; statusEl.innerText="Connected! Dabake bolo"; beep(1000,0.2); if(navigator.vibrate)navigator.vibrate([200,100,200]);}); conn.on('close',onDisconnect); conn.on('error',onDisconnect);}
-function onDisconnect(){talkBtn.disabled=true; statusEl.innerText="Samne wala disconnect ho gaya"; beep(300,0.5); remoteAudio.srcObject=null; stopVisualizer();}
+function handleConnection(conn){conn.on('open',()=>{talkBtn.disabled=false; statusEl.innerText="Connected! Hold the button to talk"; beep(1000,0.2); if(navigator.vibrate)navigator.vibrate([200,100,200]);}); conn.on('close',onDisconnect); conn.on('error',onDisconnect);}
+function onDisconnect(){talkBtn.disabled=true; statusEl.innerText="The other person disconnected"; beep(300,0.5); remoteAudio.srcObject=null; stopVisualizer();}
 function startAsHost(){statusEl.innerText="Room "+roomId+" Ready"; peer=new Peer(hostId,peerConfig); peer.on('error',err=>{if(err.type==='unavailable-id'){peer.destroy(); joinAsGuest();}}); peer.on('disconnected',()=>peer.reconnect()); peer.on('call',call=>{call.answer(localStream); call.on('stream',s=>playAudio(s));}); peer.on('connection',c=>{handleConnection(c); c.on('open',()=>{let bc=peer.call(c.peer,localStream); bc.on('stream',s=>playAudio(s));});});}
-function joinAsGuest(){statusEl.innerText="Room join ho rahe ho..."; peer=new Peer(peerConfig); peer.on('open',()=>{let conn=peer.connect(hostId); handleConnection(conn); let call=peer.call(hostId,localStream); call.on('stream',s=>playAudio(s));}); peer.on('call',call=>{call.answer(localStream); call.on('stream',s=>playAudio(s));}); peer.on('disconnected',()=>peer.reconnect());}
+function joinAsGuest(){statusEl.innerText="Joining room..."; peer=new Peer(peerConfig); peer.on('open',()=>{let conn=peer.connect(hostId); handleConnection(conn); let call=peer.call(hostId,localStream); call.on('stream',s=>playAudio(s));}); peer.on('call',call=>{call.answer(localStream); call.on('stream',s=>playAudio(s));}); peer.on('disconnected',()=>peer.reconnect());}
 function playAudio(stream){remoteAudio.srcObject=stream; remoteAudio.play().catch(()=>{}); setupVisualizer(stream);}
 function setupVisualizer(stream){if(!audioCtx)audioCtx=new(window.AudioContext||window.webkitAudioContext)(); if(audioCtx.state==='suspended')audioCtx.resume(); let source=audioCtx.createMediaStreamSource(stream); analyser=audioCtx.createAnalyser(); analyser.fftSize=128; source.connect(analyser); dataArray=new Uint8Array(analyser.frequencyBinCount); draw();}
 function draw(){animId=requestAnimationFrame(draw); if(!analyser)return; analyser.getByteFrequencyData(dataArray); ctx.clearRect(0,0,canvas.width,canvas.height); let bw=(canvas.width/dataArray.length)*2.2; let x=0; for(let i=0;i<dataArray.length;i++){let h=dataArray[i]/3; ctx.fillStyle=h>20?'#00ff88':'#333'; ctx.fillRect(x,canvas.height-h,bw,h); x+=bw+2;}}
@@ -153,9 +153,9 @@ function drawIdle(){ctx.clearRect(0,0,canvas.width,canvas.height); ctx.fillStyle
 function stopVisualizer(){if(animId)cancelAnimationFrame(animId); analyser=null; drawIdle();}
 function copyLink(){ if(navigator.clipboard){ navigator.clipboard.writeText(location.href).then(()=>{let p=statusEl.innerText; statusEl.innerText="Link Copied!"; setTimeout(()=>statusEl.innerText=p,1500);}); } }
 let talking=false, isLocked=false, startX=0, startY=0;
-function startTalk(e){ if(e) e.preventDefault(); if(!localStream || talkBtn.disabled) return; if(isLocked){ isLocked=false; talking=false; localStream.getAudioTracks()[0].enabled=false; talkBtn.classList.remove('talking','locked'); lockBtn.classList.remove('locked'); statusEl.innerText="Sun rahe ho..."; hintEl.innerText=""; actionRow.style.display='none'; talkBtn.innerText="HOLD TO TALK"; beep(400,0.2); return; } if(talking) return; talking=true; if(e && e.clientX){ startX=e.clientX; startY=e.clientY; } else if(e && e.touches && e.touches[0]){ startX=e.touches[0].clientX; startY=e.touches[0].clientY; } if(audioCtx&&audioCtx.state==='suspended')audioCtx.resume(); remoteAudio.play().catch(()=>{}); localStream.getAudioTracks()[0].enabled=true; talkBtn.classList.add('talking'); statusEl.innerText="Bol rahe ho..."; hintEl.innerText="Up swipe = Lock"; actionRow.style.display='flex'; beep(800,0.12); }
-function stopTalk(e){ if(e) e.preventDefault(); if(!talking) return; if(isLocked) return; talking=false; localStream.getAudioTracks()[0].enabled=false; talkBtn.classList.remove('talking'); statusEl.innerText="Sun rahe ho..."; hintEl.innerText=""; actionRow.style.display='none'; beep(400,0.2); }
-function lockRecording(){ if(!talking) return; isLocked=true; talkBtn.classList.add('locked'); lockBtn.classList.add('locked'); talkBtn.innerText="TAP TO STOP"; statusEl.innerText="Locked! Ab bina dabaye bol sakte ho"; hintEl.innerText="Band karne ke liye fir se button dabao"; beep(1200,0.15); }
+function startTalk(e){ if(e) e.preventDefault(); if(!localStream || talkBtn.disabled) return; if(isLocked){ isLocked=false; talking=false; localStream.getAudioTracks()[0].enabled=false; talkBtn.classList.remove('talking','locked'); lockBtn.classList.remove('locked'); statusEl.innerText="Listening..."; hintEl.innerText=""; actionRow.style.display='none'; talkBtn.innerText="HOLD TO TALK"; beep(400,0.2); return; } if(talking) return; talking=true; if(e && e.clientX){ startX=e.clientX; startY=e.clientY; } else if(e && e.touches && e.touches[0]){ startX=e.touches[0].clientX; startY=e.touches[0].clientY; } if(audioCtx&&audioCtx.state==='suspended')audioCtx.resume(); remoteAudio.play().catch(()=>{}); localStream.getAudioTracks()[0].enabled=true; talkBtn.classList.add('talking'); statusEl.innerText="Talking..."; hintEl.innerText="Swipe up to lock"; actionRow.style.display='flex'; beep(800,0.12); }
+function stopTalk(e){ if(e) e.preventDefault(); if(!talking) return; if(isLocked) return; talking=false; localStream.getAudioTracks()[0].enabled=false; talkBtn.classList.remove('talking'); statusEl.innerText="Listening..."; hintEl.innerText=""; actionRow.style.display='none'; beep(400,0.2); }
+function lockRecording(){ if(!talking) return; isLocked=true; talkBtn.classList.add('locked'); lockBtn.classList.add('locked'); talkBtn.innerText="TAP TO STOP"; statusEl.innerText="Locked! You can talk without holding the button"; hintEl.innerText="Press the button again to stop"; beep(1200,0.15); }
 function cancelRecording(){ if(!talking) return; talking=false; isLocked=false; localStream.getAudioTracks()[0].enabled=false; talkBtn.classList.remove('talking','locked'); lockBtn.classList.remove('locked'); statusEl.innerText="Cancelled"; hintEl.innerText=""; actionRow.style.display='none'; talkBtn.innerText="HOLD TO TALK"; beep(200,0.3); }
 function handleMove(e){ if(!talking || isLocked) return; let curX,curY; if(e.clientX){ curX=e.clientX; curY=e.clientY; } else if(e.touches && e.touches[0]){ curX=e.touches[0].clientX; curY=e.touches[0].clientY; } else return; let diffY=startY-curY; if(diffY>80){ lockRecording(); } }
 talkBtn.addEventListener('pointerdown',startTalk); talkBtn.addEventListener('pointerup',stopTalk); talkBtn.addEventListener('pointerleave',(e)=>{ if(!isLocked) stopTalk(e); }); talkBtn.addEventListener('pointercancel',(e)=>{ if(!isLocked) stopTalk(e); }); talkBtn.addEventListener('pointermove', handleMove);
