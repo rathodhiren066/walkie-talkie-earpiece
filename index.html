@@ -146,6 +146,40 @@ function handleConnection(conn){conn.on('open',()=>{talkBtn.disabled=false; stat
 function onDisconnect(){talkBtn.disabled=true; statusEl.innerText="The other person disconnected"; beep(300,0.5); remoteAudio.srcObject=null; stopVisualizer();}
 function startAsHost(){statusEl.innerText="Room "+roomId+" Ready"; peer=new Peer(hostId,peerConfig); peer.on('error',err=>{if(err.type==='unavailable-id'){peer.destroy(); joinAsGuest();}}); peer.on('disconnected',()=>peer.reconnect()); peer.on('call',call=>{call.answer(localStream); call.on('stream',s=>playAudio(s));}); peer.on('connection',c=>{handleConnection(c); c.on('open',()=>{let bc=peer.call(c.peer,localStream); bc.on('stream',s=>playAudio(s));});});}
 function joinAsGuest(){statusEl.innerText="Joining room..."; peer=new Peer(peerConfig); peer.on('open',()=>{let conn=peer.connect(hostId); handleConnection(conn); let call=peer.call(hostId,localStream); call.on('stream',s=>playAudio(s));}); peer.on('call',call=>{call.answer(localStream); call.on('stream',s=>playAudio(s));}); peer.on('disconnected',()=>peer.reconnect());}
+// Auto bitrate (normal mode only). HD mode is never touched: any limit we set is removed when HD is on.
+const ABR_LEVELS=[12000,20000,32000], abrState=new WeakMap();
+async function abrTick(){
+  try{
+    if(!peer||!peer.connections) return;
+    const conns=Object.values(peer.connections).flat();
+    for(const conn of conns){
+      const pc=conn&&conn.peerConnection; if(!pc||pc.connectionState==='closed') continue;
+      const sender=pc.getSenders().find(s=>s.track&&s.track.kind==='audio'); if(!sender||!sender.getParameters) continue;
+      let st=abrState.get(sender);
+      if(isHD){
+        if(st&&st.applied){ const p=sender.getParameters(); if(p.encodings&&p.encodings[0]){ delete p.encodings[0].maxBitrate; await sender.setParameters(p); } abrState.delete(sender); }
+        continue;
+      }
+      if(!st){ st={lvl:ABR_LEVELS.length-1,applied:false,good:0,lastLost:0,lastSent:0}; abrState.set(sender,st); }
+      let loss=null, rtt=null;
+      (await pc.getStats()).forEach(r=>{
+        if(r.type==='remote-inbound-rtp'&&r.kind==='audio'){ if(typeof r.roundTripTime==='number') rtt=r.roundTripTime*1000; if(typeof r.packetsLost==='number'){ const sent=st.lastSent; st.curLost=r.packetsLost; } }
+        if(r.type==='outbound-rtp'&&r.kind==='audio'){ st.curSent=r.packetsSent; }
+      });
+      if(st.curSent!=null&&st.curLost!=null){ const ds=st.curSent-st.lastSent, dl=st.curLost-st.lastLost; if(ds>20) loss=Math.max(0,dl)/ds; st.lastSent=st.curSent; st.lastLost=st.curLost; }
+      if(loss===null&&rtt===null) continue;
+      const bad=(loss!==null&&loss>0.05)||(rtt!==null&&rtt>500), ok=(loss===null||loss<0.02)&&(rtt===null||rtt<300);
+      let lvl=st.lvl;
+      if(bad){ lvl=Math.max(0,lvl-1); st.good=0; } else if(ok){ st.good++; if(st.good>=4&&lvl<ABR_LEVELS.length-1){ lvl++; st.good=0; } } else st.good=0;
+      if(lvl!==st.lvl||(!st.applied&&lvl<ABR_LEVELS.length-1)){
+        const p=sender.getParameters(); if(!p.encodings||!p.encodings.length) p.encodings=[{}];
+        if(lvl===ABR_LEVELS.length-1) delete p.encodings[0].maxBitrate; else p.encodings[0].maxBitrate=ABR_LEVELS[lvl];
+        await sender.setParameters(p); st.applied=lvl<ABR_LEVELS.length-1; st.lvl=lvl;
+      }
+    }
+  }catch(e){}
+}
+setInterval(abrTick,3000);
 function playAudio(stream){remoteAudio.srcObject=stream; remoteAudio.play().catch(()=>{}); setupVisualizer(stream);}
 function setupVisualizer(stream){if(!audioCtx)audioCtx=new(window.AudioContext||window.webkitAudioContext)(); if(audioCtx.state==='suspended')audioCtx.resume(); let source=audioCtx.createMediaStreamSource(stream); analyser=audioCtx.createAnalyser(); analyser.fftSize=128; source.connect(analyser); dataArray=new Uint8Array(analyser.frequencyBinCount); draw();}
 function draw(){animId=requestAnimationFrame(draw); if(!analyser)return; analyser.getByteFrequencyData(dataArray); ctx.clearRect(0,0,canvas.width,canvas.height); let bw=(canvas.width/dataArray.length)*2.2; let x=0; for(let i=0;i<dataArray.length;i++){let h=dataArray[i]/3; ctx.fillStyle=h>20?'#00ff88':'#333'; ctx.fillRect(x,canvas.height-h,bw,h); x+=bw+2;}}
