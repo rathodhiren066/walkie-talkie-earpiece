@@ -19,14 +19,16 @@ body{font-family:system-ui,sans-serif;background:#111;color:#fff;display:flex;fl
 .share{margin-top:20px;padding:12px 24px;border-radius:10px;border:none;font-weight:700;background:#fff;color:#000}
 #hdBtn{margin-top:20px;padding:12px 20px;border-radius:10px;border:2px solid #555;background:#222;color:#fff;font-weight:700;display:none}
 #hdBtn.on{background:#22c55e;color:#000;border-color:#22c55e}
-#earpieceBtn{margin-top:14px;padding:12px 20px;border-radius:10px;border:2px solid #555;background:#222;color:#fff;font-weight:700;display:none}
-#earpieceBtn.on{background:#22c55e;color:#000;border-color:#22c55e}
+#speakerBtn{margin-top:14px;padding:12px 20px;border-radius:10px;border:2px solid #555;background:#222;color:#fff;font-weight:700;display:none}
+#speakerBtn.on{background:#22c55e;color:#000;border-color:#22c55e}
 #actionRow{display:none; gap:16px; margin-top:20px; align-items:center}
 #lockBtn, #cancelBtn{padding:14px 22px; border-radius:12px; border:none; font-weight:800; font-size:16px}
 #lockBtn{background:#1f2937; color:#fff; border:2px solid #555}
 #lockBtn.locked{ background:#00ff88; color:#000; border-color:#00ff88}
 #cancelBtn{background:#7f1d1d; color:#fff; }
 .hint{color:#888; font-size:13px; margin-top:10px; min-height:18px}
+#routeInfo{color:#ccc;font-size:14px;margin-top:14px;max-width:420px;min-height:18px}
+#deviceList{color:#777;font-size:11px;margin-top:8px;max-width:420px;word-break:break-word}
 </style>
 <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
 </head>
@@ -43,7 +45,9 @@ body{font-family:system-ui,sans-serif;background:#111;color:#fff;display:flex;fl
 </div>
 <div id="hint" class="hint"></div>
 <button id="hdBtn">HD Quality: Off</button>
-<button id="earpieceBtn" role="switch" aria-checked="false" aria-label="Earpiece mode, kaan ke speaker se sunne ke liye">Earpiece: Off</button>
+<button id="speakerBtn" role="switch" aria-checked="false" aria-label="Speaker switch. Band hai, awaaz kaan ke earpiece se aayegi">Speaker: Off (earpiece)</button>
+<div id="routeInfo" aria-live="polite" aria-atomic="true"></div>
+<div id="deviceList" aria-hidden="true"></div>
 <button class="share" onclick="copyLink()">📋 Link Copy Karo</button>
 <audio id="remoteAudio" autoplay playsinline></audio>
 <script>
@@ -52,11 +56,12 @@ if(!roomId){ roomId=Math.floor(1000+Math.random()*9000).toString(); location.rep
 document.getElementById('roomBox').innerText=location.href;
 const statusEl=document.getElementById('status'), talkBtn=document.getElementById('talkBtn'), joinBtn=document.getElementById('joinBtn'), hdBtn=document.getElementById('hdBtn'), remoteAudio=document.getElementById('remoteAudio'), canvas=document.getElementById('visualizer'), ctx=canvas.getContext('2d');
 const actionRow=document.getElementById('actionRow'), lockBtn=document.getElementById('lockBtn'), cancelBtn=document.getElementById('cancelBtn'), hintEl=document.getElementById('hint');
-const earpieceBtn=document.getElementById('earpieceBtn'); let isEarpiece=false;
+const speakerBtn=document.getElementById('speakerBtn'), routeInfo=document.getElementById('routeInfo'), deviceList=document.getElementById('deviceList'); let speakerOn=false, routeBusy=false, currentMicLabel='';
+try{ if(navigator.audioSession) navigator.audioSession.type='play-and-record'; }catch(e){}
 const hostId='walkie-room-'+roomId; let peer,localStream,audioCtx,analyser,dataArray,animId; let isHD=false;
 const peerConfig={config:{iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}]}};
-function getAudioConstraints(){ return isHD? { echoCancellation:false, noiseSuppression:false, autoGainControl:false, sampleRate:48000, channelCount:2 } : { echoCancellation:true, noiseSuppression:true, autoGainControl:true }; }
-function beep(f,d){try{if(!audioCtx)audioCtx=new(window.AudioContext||window.webkitAudioContext)(); if(audioCtx.state==='suspended')audioCtx.resume(); let o=audioCtx.createOscillator(),g=audioCtx.createGain(); o.frequency.value=f; o.connect(g); g.connect(audioCtx.destination); o.start(); g.gain.exponentialRampToValueAtTime(0.00001,audioCtx.currentTime+d); setTimeout(()=>o.stop(),d*1000);}catch(e){}}
+function getAudioConstraints(devId){ const c=isHD? { echoCancellation:false, noiseSuppression:false, autoGainControl:false, sampleRate:48000, channelCount:2 } : { echoCancellation:true, noiseSuppression:true, autoGainControl:true }; if(devId) c.deviceId={exact:devId}; return c; }
+function beep(f,d){ if(!speakerOn) return; try{if(!audioCtx)audioCtx=new(window.AudioContext||window.webkitAudioContext)(); if(audioCtx.state==='suspended')audioCtx.resume(); let o=audioCtx.createOscillator(),g=audioCtx.createGain(); o.frequency.value=f; o.connect(g); g.connect(audioCtx.destination); o.start(); g.gain.exponentialRampToValueAtTime(0.00001,audioCtx.currentTime+d); setTimeout(()=>o.stop(),d*1000);}catch(e){}}
 async function init(){
   try{
     try { if ('wakeLock' in navigator) { let wl = await navigator.wakeLock.request('screen'); document.addEventListener('visibilitychange', async () => { if (wl!== null && document.visibilityState === 'visible') { wl = await navigator.wakeLock.request('screen'); } }); } } catch(e){}
@@ -64,7 +69,7 @@ async function init(){
     localStream.getAudioTracks()[0].enabled=false;
     audioCtx=new(window.AudioContext||window.webkitAudioContext)();
     if(audioCtx.state==='suspended')await audioCtx.resume();
-    startAsHost(); drawIdle(); hdBtn.style.display='block'; earpieceBtn.style.display='block';
+    await applyRoute(true); startAsHost(); drawIdle(); hdBtn.style.display='block'; speakerBtn.style.display='block';
   }catch(e){statusEl.innerText="Mic permission do: "+e.message;}
 }
 hdBtn.addEventListener('click', async ()=>{
@@ -72,34 +77,71 @@ hdBtn.addEventListener('click', async ()=>{
   statusEl.innerText=isHD?'HD On - Max Quality':'HD Off - Normal';
   if(navigator.vibrate) navigator.vibrate(50);
   try{
-    const newStream=await navigator.mediaDevices.getUserMedia({audio:getAudioConstraints()});
+    const rd=await pickMic(); const newStream=await navigator.mediaDevices.getUserMedia({audio:getAudioConstraints(rd&&rd.deviceId)});
     const wasEnabled=localStream?localStream.getAudioTracks()[0].enabled:false;
     if(localStream) localStream.getTracks().forEach(t=>t.stop());
     localStream=newStream; localStream.getAudioTracks()[0].enabled=wasEnabled;
     if(peer){ Object.values(peer.connections).flat().forEach(conn=>{ if(conn.peerConnection){ const sender=conn.peerConnection.getSenders().find(s=>s.track && s.track.kind==='audio'); if(sender) sender.replaceTrack(localStream.getAudioTracks()[0]); } }); }
   }catch(e){ statusEl.innerText="HD Switch Failed: "+e.message; }
 });
-// Earpiece mode: web page earpiece par audio bhejne ki guarantee nahi de sakta.
-// 1) setSinkId se earpiece/communications output try karte hain (agar browser list kare).
-// 2) remote audio WebRTC MediaStream se hi chalta hai (pehle jaisa), jisse kuch Android
-//    browsers ise call ki tarah treat karein. Mic constraints bilkul same rehte hain.
-earpieceBtn.addEventListener('click', async ()=>{
-  isEarpiece=!isEarpiece; earpieceBtn.setAttribute('aria-checked',isEarpiece.toString()); earpieceBtn.classList.toggle('on',isEarpiece);
-  if(navigator.vibrate) navigator.vibrate(50);
-  if(!isEarpiece){ earpieceBtn.textContent='Earpiece: Off'; try{ if(remoteAudio.setSinkId) await remoteAudio.setSinkId(''); }catch(e){} statusEl.innerText='Earpiece Off - speaker par wapas'; return; }
-  let routed=false;
+// Earpiece routing (Chrome Android). Web page seedha "earpiece" nahi chun sakta.
+// Jo kaam karta hai: Chrome call ki awaaz usi device par bajata hai jo mic chuna gaya ho.
+// Isliye earpiece mode me mic "earpiece/headset" wala chunte hain, speaker mode me "Speakerphone" wala.
+// Bluetooth ya wired headset mile to wo pehle chunte hain. Remote awaaz sirf <audio> se bajti hai
+// (Web Audio se nahi), taaki wo call jaisi path par rahe. Asli output is page se confirm nahi ho sakta.
+async function listDevices(){ try{ const d=await navigator.mediaDevices.enumerateDevices(); return d; }catch(e){ return []; } }
+async function pickMic(){
+  const devs=await listDevices(); const ins=devs.filter(d=>d.kind==='audioinput' && d.deviceId!=='default' && d.deviceId!=='communications');
+  deviceList.innerText='Mic list: '+(ins.map(d=>d.label||'?').join(' | ')||'koi nahi mila');
+  const find=re=>ins.find(d=>re.test(d.label||''));
+  let pick=null, kind='';
+  if(speakerOn){ pick=find(/speaker/i); kind='speaker'; if(!pick){ pick=find(/bluetooth/i)||find(/wired|usb/i); if(pick) kind='headset'; } }
+  else { pick=find(/bluetooth/i); kind='bluetooth'; if(!pick){ pick=find(/wired|usb/i); kind='wired'; } if(!pick){ pick=find(/earpiece|receiver|telephone/i); kind='earpiece'; } }
+  if(pick){ pick={deviceId:pick.deviceId,label:pick.label,kind:kind}; }
+  return pick;
+}
+async function trySink(kind){
+  if(!remoteAudio.setSinkId) return false;
   try{
-    if(remoteAudio.setSinkId && navigator.mediaDevices && navigator.mediaDevices.enumerateDevices){
-      const devs=await navigator.mediaDevices.enumerateDevices();
-      const outs=devs.filter(d=>d.kind==='audiooutput');
-      const ep=outs.find(d=>/earpiece/i.test(d.label||'')) || outs.find(d=>/communications/i.test(d.label||'')) || outs.find(d=>d.deviceId==='communications');
-      if(ep){ await remoteAudio.setSinkId(ep.deviceId); routed=true; }
-    }
+    const outs=(await listDevices()).filter(d=>d.kind==='audiooutput');
+    if(!outs.length) return false;
+    let o=null;
+    if(speakerOn) o=outs.find(d=>/speaker/i.test(d.label||''));
+    else o=outs.find(d=>/bluetooth/i.test(d.label||''))||outs.find(d=>/wired|headset|headphone/i.test(d.label||''))||outs.find(d=>/earpiece|receiver|communications/i.test(d.label||''));
+    if(o){ await remoteAudio.setSinkId(o.deviceId); return true; }
   }catch(e){}
-  if(remoteAudio.srcObject){ try{ await remoteAudio.play(); }catch(e){} }
-  if(routed){ earpieceBtn.textContent='Earpiece: On'; statusEl.innerText='Earpiece On - kaan ke speaker se suno'; }
-  else { earpieceBtn.textContent='Earpiece: On (try)'; statusEl.innerText='Earpiece On - agar awaaz speaker se aaye to ye browser earpiece support nahi karta'; hintEl.innerText='Tip: phone ko kaan se lagakar suno, kuch phones khud earpiece par switch kar dete hain'; }
+  return false;
+}
+async function applyRoute(initial){
+  if(routeBusy) return; routeBusy=true; let msg='';
+  try{
+    const pick=await pickMic(); let sink=await trySink();
+    if(pick && pick.label!==currentMicLabel){
+      const wasEnabled=localStream?localStream.getAudioTracks()[0].enabled:false;
+      const ns=await navigator.mediaDevices.getUserMedia({audio:getAudioConstraints(pick.deviceId)});
+      if(localStream) localStream.getTracks().forEach(t=>t.stop());
+      localStream=ns; localStream.getAudioTracks()[0].enabled=wasEnabled; currentMicLabel=pick.label;
+      if(peer){ Object.values(peer.connections).flat().forEach(conn=>{ if(conn.peerConnection){ const sender=conn.peerConnection.getSenders().find(x=>x.track && x.track.kind==='audio'); if(sender) sender.replaceTrack(localStream.getAudioTracks()[0]); } }); }
+    }
+    if(remoteAudio.srcObject){ try{ await remoteAudio.play(); }catch(e){} }
+    if(pick){
+      const name={bluetooth:'Bluetooth headset',wired:'wired headset',earpiece:'earpiece (kaan ka speaker)',speaker:'loudspeaker',headset:'headset'}[pick.kind];
+      msg='Awaaz ke liye '+name+' chuna gaya ('+pick.label+'). Phone ne sach me wahi use kiya ya nahi, ye page confirm nahi kar sakta. Kaan se lagakar test karo.';
+    } else {
+      msg=(speakerOn?'Speaker chuna gaya, par ':'Earpiece chunna chaha, par ')+'is phone ka Chrome device list me '+(speakerOn?'speaker':'earpiece')+' nahi dikha raha. Awaaz kahan se aayegi ye pakka nahi. '+(sink?'Output device set kiya gaya.':'');
+    }
+  }catch(e){ msg='Route set nahi ho paya: '+e.message; }
+  routeInfo.innerText=msg; if(!initial) statusEl.innerText=speakerOn?'Speaker On - awaaz loudspeaker se':'Speaker Off - awaaz earpiece se (koshish)';
+  routeBusy=false;
+}
+speakerBtn.addEventListener('click', async ()=>{
+  speakerOn=!speakerOn; speakerBtn.setAttribute('aria-checked',speakerOn.toString()); speakerBtn.classList.toggle('on',speakerOn);
+  speakerBtn.textContent=speakerOn?'Speaker: On (loudspeaker)':'Speaker: Off (earpiece)';
+  speakerBtn.setAttribute('aria-label', speakerOn?'Speaker switch. Chalu hai, awaaz loudspeaker se aayegi':'Speaker switch. Band hai, awaaz kaan ke earpiece se aayegi');
+  if(navigator.vibrate) navigator.vibrate(speakerOn?[60,40,60]:50);
+  await applyRoute(false);
 });
+if(navigator.mediaDevices && navigator.mediaDevices.addEventListener){ navigator.mediaDevices.addEventListener('devicechange', ()=>{ if(localStream && !routeBusy){ currentMicLabel=''; applyRoute(false); } }); }
 function handleConnection(conn){conn.on('open',()=>{talkBtn.disabled=false; statusEl.innerText="Connected! Dabake bolo"; beep(1000,0.2); if(navigator.vibrate)navigator.vibrate([200,100,200]);}); conn.on('close',onDisconnect); conn.on('error',onDisconnect);}
 function onDisconnect(){talkBtn.disabled=true; statusEl.innerText="Samne wala disconnect ho gaya"; beep(300,0.5); remoteAudio.srcObject=null; stopVisualizer();}
 function startAsHost(){statusEl.innerText="Room "+roomId+" Ready"; peer=new Peer(hostId,peerConfig); peer.on('error',err=>{if(err.type==='unavailable-id'){peer.destroy(); joinAsGuest();}}); peer.on('disconnected',()=>peer.reconnect()); peer.on('call',call=>{call.answer(localStream); call.on('stream',s=>playAudio(s));}); peer.on('connection',c=>{handleConnection(c); c.on('open',()=>{let bc=peer.call(c.peer,localStream); bc.on('stream',s=>playAudio(s));});});}
